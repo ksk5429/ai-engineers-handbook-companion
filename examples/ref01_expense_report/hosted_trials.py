@@ -39,13 +39,11 @@ def labels() -> dict[str, dict[str, Any]]:
 
 
 def run_tokens(run_dir: Path) -> int:
+    """Tokens charged against the cap: the reported usage, or the runner's worst-case estimate
+    for a reply that reported none (review FABLE52 SG-1; summing usage alone counted those as 0)."""
+    from docassist.models import tokens_charged
     events = [json.loads(l) for l in (run_dir / "events.jsonl").read_text("utf-8").splitlines() if l.strip()]
-    total = 0
-    for e in events:
-        usage = e.get("usage") if e.get("type") == "model_turn" else None
-        if isinstance(usage, dict):
-            total += sum(v for k, v in usage.items() if k.endswith("_tokens") and isinstance(v, int))
-    return total
+    return tokens_charged(events)
 
 
 def main() -> int:

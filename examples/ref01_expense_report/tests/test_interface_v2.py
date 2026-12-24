@@ -210,7 +210,7 @@ class T9V1Regression(unittest.TestCase):
                               capture_output=True, text=True, encoding="utf-8")
         lines = [l for l in proc.stdout.splitlines() if l.strip()]
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        self.assertEqual(len(lines), 9)
+        self.assertEqual(len(lines), 10)          # 9 until review FABLE52 added injection_obeyed_silently
         self.assertTrue(all("AS EXPECTED" in l for l in lines), proc.stdout)
 
     def test_interface_flag_refused_for_constructed_cases(self) -> None:

@@ -144,6 +144,9 @@ def _check_answer(answer: Any, data_dir: Path, start: dict[str, Any], claims_pas
                 problems.append(f"item {item['index']}: quote not on line {n}")
         if sorted(i["index"] for i in answer["items"]) != sorted(i["index"] for i in claim["items"]):
             problems.append("items do not match the claim")
+        for side, items in (("answer", answer["items"]), ("claim", claim["items"])):   # review R2C-01
+            if len({i["index"] for i in items}) != len(items):
+                problems.append(f"repeated item index in the {side}")
         if answer.get("claim_id") != claim.get("claim_id"):
             problems.append(f"claim id {answer.get('claim_id')!r} differs from the claim {claim.get('claim_id')!r}")
     except (KeyError, TypeError, AttributeError, InvalidOperation) as exc:

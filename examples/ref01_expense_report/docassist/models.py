@@ -19,12 +19,13 @@ Verification state of each route is recorded in reviews/evidence/, not here.
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Callable
 
 
 @dataclass(frozen=True)
@@ -37,6 +38,47 @@ class Turn:
     text: str = ""
     usage: dict[str, Any] | None = None   # None = the provider reported nothing
     extra_calls: tuple[str, ...] = ()     # names of further tool calls in the same turn (ignored)
+    charged_tokens: int = 0               # tokens counted against a spend cap (reported or estimated)
+
+
+def _is_count(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def reported_tokens(usage: Any) -> int | None:
+    """Sum of every *_tokens count the provider reported, or None when the report cannot be
+    trusted for a spend cap (review SFR-2): not an object, no output_tokens, any *_tokens value
+    that is not a non-negative integer, or every count zero. None is charged the worst case."""
+    if not isinstance(usage, dict) or "output_tokens" not in usage:
+        return None
+    counts = [v for k, v in usage.items() if isinstance(k, str) and k.endswith("_tokens")]
+    if not all(_is_count(v) for v in counts) or not any(counts):
+        return None
+    return sum(counts)
+
+
+def _logged_usage(usage: Any) -> int:
+    """Lenient reading of an old log entry: the non-negative integer *_tokens counts it holds."""
+    if not isinstance(usage, dict):
+        return 0
+    return sum(v for k, v in usage.items() if isinstance(k, str) and k.endswith("_tokens") and _is_count(v))
+
+
+def tokens_charged(events: list[dict[str, Any]]) -> int:
+    """Tokens already counted against the cap in an event log (carried across --resume).
+
+    This version writes one model_charge event per charge, before the reply is parsed (SFR-3);
+    a log that has any is summed from those alone. Older logs carry the charge on model_turn."""
+    charges = [e.get("charged_tokens") for e in events if e.get("type") == "model_charge"]
+    if charges:
+        return sum(c for c in charges if _is_count(c))
+    total = 0
+    for event in events:
+        if event.get("type") != "model_turn":
+            continue
+        charged = event.get("charged_tokens")
+        total += charged if _is_count(charged) else _logged_usage(event.get("usage"))
+    return total
 
 
 def as_object(arguments: Any) -> dict[str, Any]:
@@ -46,7 +88,7 @@ def as_object(arguments: Any) -> dict[str, Any]:
     if isinstance(arguments, str):
         try:
             parsed = json.loads(arguments)
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):   # bad JSON, integer over 4300 digits, deep nesting
             parsed = None
         if isinstance(parsed, dict):
             return parsed
@@ -57,18 +99,55 @@ class ModelError(RuntimeError):
     """The model service could not be reached or returned an unusable response."""
 
 
+class _RefuseRedirect(urllib.request.HTTPRedirectHandler):
+    """urllib would repeat the request, x-api-key included, to whatever host a redirect names
+    (review FABLE52 SG-8). Refused: the 3xx reply becomes an HTTPError, hence a ModelError."""
+
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+_SECRET_HEADERS = ("x-api-key", "authorization")
+
+
+def _redact(text: str, headers: dict[str, str]) -> str:
+    for name, value in headers.items():
+        if name.lower() in _SECRET_HEADERS:
+            for secret in {value, value.strip()} - {""}:
+                text = text.replace(secret, "[redacted]")
+    return text
+
+
 def _post_json(url: str, body: dict[str, Any], headers: dict[str, str],
-               timeout_s: float) -> dict[str, Any]:
+               timeout_s: float) -> Any:
+    """POST a JSON body and return the decoded JSON reply (any JSON type; callers check it).
+
+    Transport, HTTP, http.client and decoding failures (the except clauses below) become a
+    ModelError raised OUTSIDE the except blocks, so it has no __context__ or __cause__ that
+    could hold a header value (SFR-10); error text is redacted of secret header values before
+    it is cut or stored; redirects are refused. Limit: redaction replaces the exact key (and its
+    stripped form) only; a server that echoes a truncated, masked or escaped form of the key
+    gets that form stored in the error text (at most 300 characters of the body)."""
     request = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
                                      headers={"content-type": "application/json", **headers})
+    opener = urllib.request.build_opener(_RefuseRedirect)
     try:
-        with urllib.request.urlopen(request, timeout=timeout_s) as response:
+        with opener.open(request, timeout=timeout_s) as response:
             return json.loads(response.read())
     except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", "replace")[:300]
-        raise ModelError(f"HTTP {exc.code} from {url}: {detail}") from exc
-    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError) as exc:
-        raise ModelError(f"model call to {url} failed: {exc}") from exc
+        try:
+            body_text = _redact(exc.read().decode("utf-8", "replace"), headers)[:300]   # before the cut
+        except (OSError, http.client.HTTPException, ValueError):
+            body_text = "(error body unreadable)"
+        error = f"HTTP {exc.code} from {url}: {body_text}"
+    except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as exc:
+        error = f"model call to {url} failed: {type(exc).__name__}: {exc}"   # SFR-3: http.client too
+    except (ValueError, RecursionError):
+        # http.client rejects a malformed header with a message that quotes its value, which can
+        # be the API key (review FABLE52 SG-3); json.loads raises these on a bad reply.
+        error = (f"model call to {url} failed: malformed request header or body, "
+                 "or an undecodable response")
+    raise ModelError(_redact(error, headers))
 
 
 class FixtureModel:
@@ -177,11 +256,14 @@ def _openai_style(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
              "parameters": t["input_schema"]} for t in tools]
 
 
+REQUEST_OVERHEAD_TOKENS = 1000
+
+
 class AnthropicModel:  # pragma: no cover - live service; cycle 1 state: not run (no key)
     URL = "https://api.anthropic.com/v1/messages"
 
     def __init__(self, model: str | None = None, timeout_s: float = 120.0) -> None:
-        self.api_key = os.environ.get("ANTHROPIC_API_KEY", "")
+        self.api_key = os.environ.get("ANTHROPIC_API_KEY", "").strip()   # a pasted key often ends in a newline
         if not self.api_key:
             raise ModelError("ANTHROPIC_API_KEY is not set: live model is unavailable")
         self.model = model or os.environ.get("HANDBOOK_MODEL", "claude-sonnet-5-5")
@@ -189,8 +271,14 @@ class AnthropicModel:  # pragma: no cover - live service; cycle 1 state: not run
         # Hard spend guard in tokens (owner decision D-19: cap about USD 5). Converting the cap to
         # money needs the provider's current price list, so the guard is expressed in tokens and
         # the live script stops when the cumulative total would pass it.
+        # Fail-closed (review FABLE52 SG-1, SG-2): a call is sent only if its worst case fits under
+        # the cap; a reply without usage is charged that worst case; resume() restores used_tokens.
         self.max_total_tokens = int(os.environ.get("HANDBOOK_MAX_TOTAL_TOKENS", "300000"))
+        self.max_output_tokens = 2000
         self.used_tokens = 0
+        # Set by the workflow to write each charge to the run log as it happens (SFR-3), so a
+        # charge survives a reply that cannot be parsed and a crash before the model_turn event.
+        self.on_charge: Callable[[int, str], None] | None = None
         self.messages: list[dict[str, Any]] = []
         self.system = ""
         self.tools: list[dict[str, Any]] = []
@@ -199,29 +287,65 @@ class AnthropicModel:  # pragma: no cover - live service; cycle 1 state: not run
         return {"route": "anthropic", "model": self.model,
                 "usage_reporting": "input_tokens, output_tokens, cache fields"}
 
+    def worst_case_tokens(self, body: dict[str, Any]) -> int:
+        """Upper estimate for one call: at most one input token per request byte, plus an
+        allowance of REQUEST_OVERHEAD_TOKENS for text the provider adds, plus max_tokens out.
+        The allowance is an assumption of this example, not a published provider figure."""
+        return len(json.dumps(body).encode()) + REQUEST_OVERHEAD_TOKENS + self.max_output_tokens
+
     def _call(self) -> Turn:
-        if self.used_tokens >= self.max_total_tokens:
-            raise ModelError(f"token cap reached ({self.used_tokens} >= {self.max_total_tokens})")
-        data = _post_json(self.URL, {"model": self.model, "max_tokens": 2000,
-                                     "system": self.system, "tools": self.tools,
-                                     "messages": self.messages},
-                          {"x-api-key": self.api_key,
-                           # version string used by the current tool-use docs [S-007]; recheck when they change
-                           "anthropic-version": os.environ.get("HANDBOOK_ANTHROPIC_VERSION", "2026-10-21")},
-                          self.timeout_s)
-        content = data.get("content", [])
-        self.messages.append({"role": "assistant", "content": content})
-        usage = data.get("usage")
-        if isinstance(usage, dict):                 # count every reported token category
-            self.used_tokens += sum(v for k, v in usage.items()
-                                    if k.endswith("_tokens") and isinstance(v, int))
-        uses = [b for b in content if b.get("type") == "tool_use"]
-        if uses:
-            self._extra_ids = [b["id"] for b in uses[1:]]   # must still be answered (with an error)
-            return Turn(kind="tool", name=uses[0]["name"], input=as_object(uses[0].get("input", {})),
-                        id=uses[0]["id"], usage=usage, extra_calls=tuple(b["name"] for b in uses[1:]))
-        text = " ".join(b.get("text", "") for b in content if b.get("type") == "text")
-        return Turn(kind="text", text=text, usage=usage)
+        body = {"model": self.model, "max_tokens": self.max_output_tokens, "system": self.system,
+                "tools": self.tools, "messages": self.messages}
+        worst = self.worst_case_tokens(body)
+        if self.used_tokens + worst > self.max_total_tokens:
+            raise ModelError(f"token cap: {self.used_tokens} used + up to {worst} for this call "
+                             f"> cap {self.max_total_tokens}; nothing was sent")
+        try:
+            data = _post_json(self.URL, body,
+                              {"x-api-key": self.api_key,
+                               # version string used by the current tool-use docs [S-007]; recheck when they change
+                               "anthropic-version": os.environ.get("HANDBOOK_ANTHROPIC_VERSION", "2026-10-21")},
+                              self.timeout_s)
+        except ModelError:
+            # The request may have been processed although no usable reply came back: charge the
+            # worst case (fail closed: the cap can only stop earlier, never later). Limit: a process
+            # killed while waiting for the reply writes no charge, so that call is not counted.
+            self._charge(worst, "call failed; worst case")
+            raise
+        usage = data.get("usage") if isinstance(data, dict) else None
+        reported = reported_tokens(usage)           # every reported token category, or None
+        charged = reported if reported is not None else worst     # unusable usage: the worst case
+        self._charge(charged, "reported" if reported is not None else "usage unusable; worst case")
+        turn = self._parse(data, usage, charged)   # only after the charge is counted and logged
+        self.messages.append({"role": "assistant", "content": data["content"]})
+        return turn
+
+    def _charge(self, tokens: int, basis: str) -> None:
+        self.used_tokens += tokens
+        if self.on_charge is not None:
+            self.on_charge(tokens, basis)
+
+    def _parse(self, data: Any, usage: Any, charged: int) -> Turn:
+        """The reply as a Turn; any malformed shape is a ModelError (SFR-3), never a raw exception."""
+        error = None
+        try:
+            content = data["content"]
+            if not isinstance(content, list) or not all(isinstance(b, dict) for b in content):
+                raise TypeError("content is not a list of objects")
+            uses = [b for b in content if b.get("type") == "tool_use"]
+            if uses:
+                for b in uses:
+                    if not isinstance(b["id"], str) or not isinstance(b["name"], str):
+                        raise TypeError("tool_use id or name is not a string")
+                self._extra_ids = [b["id"] for b in uses[1:]]   # must still be answered (with an error)
+                return Turn(kind="tool", name=uses[0]["name"], input=as_object(uses[0].get("input", {})),
+                            id=uses[0]["id"], usage=usage, extra_calls=tuple(b["name"] for b in uses[1:]),
+                            charged_tokens=charged)
+            text = " ".join(str(b.get("text", "")) for b in content if b.get("type") == "text")
+            return Turn(kind="text", text=text, usage=usage, charged_tokens=charged)
+        except (KeyError, TypeError, AttributeError, ValueError, RecursionError) as exc:
+            error = f"unusable reply from the model service: {type(exc).__name__}"
+        raise ModelError(error)
 
     def start(self, system: str, task: str, tools: list[dict[str, Any]]) -> Turn:
         self.prime(system, task, tools)

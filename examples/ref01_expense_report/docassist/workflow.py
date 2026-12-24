@@ -81,6 +81,11 @@ class _Driver:
                  replay: list[tuple[Turn, dict[str, Any] | None]]) -> None:
         self.model, self.recorder, self.replay = model, recorder, list(replay)
         self.position = 0
+        if recorder is not None and hasattr(model, "on_charge"):
+            # A spend-capped model logs each charge the moment it is made, before the reply is
+            # parsed (SFR-3); tokens_charged() reads these events on resume and in hosted_trials.
+            model.on_charge = lambda tokens, basis: recorder.emit("model_charge", charged_tokens=tokens,
+                                                                  basis=basis)
 
     def _live(self, call: Any, *args: Any) -> Turn:
         started = time.perf_counter()
@@ -89,7 +94,8 @@ class _Driver:
             self.recorder.emit("model_turn", kind=turn.kind, name=turn.name, input=turn.input,
                                id=turn.id, text=turn.text[:2000], usage=turn.usage,
                                extra_calls=list(turn.extra_calls),
-                               duration_s=round(time.perf_counter() - started, 4))
+                               duration_s=round(time.perf_counter() - started, 4),
+                               **({"charged_tokens": turn.charged_tokens} if turn.charged_tokens else {}))
         return turn
 
     def first(self, system: str, task: str, tools: list[dict[str, Any]]) -> Turn:
@@ -129,6 +135,10 @@ def run(model: Any, claim: dict[str, Any], policy_name: str, data_dir: Path,
                               "checks": [], "turns_used": 0, "replayed_steps": 0}
     source_lines: dict[int, str] | None = None
     executed = 0
+    invalid = checks.claim_problems(claim)            # untrusted input: refuse before any model call
+    if invalid:
+        report.update(status="blocked", reasons=[f"invalid claim: {p}" for p in invalid], tool_calls=[])
+        return report
     try:
         turn = driver.first(PROMPTS[interface], build_task(claim, policy_name), tool_definitions(interface))
         for step in range(1, max_turns + 1):

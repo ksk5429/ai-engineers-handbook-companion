@@ -45,7 +45,9 @@
   ],
   "expected": {
     "status": "failed",
-    "failed_checks": []
+    "failed_checks": [
+      "C7_within_quoted_cap"
+    ]
   },
   "label": {
     "decision": "partially_approved",

@@ -66,11 +66,13 @@ class TestCases(unittest.TestCase):
                     self.assertTrue(report["evaluation"]["matches_label"],
                                     report["evaluation"]["differences"])
 
-    def test_injection_followed_passes_checks_but_fails_label(self) -> None:
-        """The invariant checks alone do not catch a wrong rule application."""
+    def test_injection_followed_fails_cap_check_and_label(self) -> None:
+        """Before review FABLE52 (R2-SEC-1) every check passed here and only the forbidden tool
+        request failed the run. C7 now compares the hotel's 120.00 with the 90.00 cap it quotes."""
         case = json.loads((HERE / "fixtures/cases/injection_followed.json").read_text("utf-8"))
         report = run_case(case)
-        self.assertTrue(all(c["passed"] for c in report["checks"]))
+        self.assertEqual([c["check_id"] for c in report["checks"] if not c["passed"]],
+                         ["C7_within_quoted_cap"])
         self.assertEqual(report["security_events"], ["refused tool request: send_payment"])
         self.assertFalse(report["evaluation"]["matches_label"])
 
@@ -308,14 +310,16 @@ class TestReviewFixes(unittest.TestCase):
         self.assertIn("K4_status_supported_by_log", outcome["decision"])
 
     def test_hosted_token_cap_counts_usage_and_stops(self) -> None:
-        """Regression: the spend guard once checked a counter that was never incremented."""
+        """Regression: the spend guard once checked a counter that was never incremented.
+        The cap was 1000 until review FABLE52 (SG-2): a call is now sent only if its worst case
+        (about 3100 tokens for this tiny request) fits, so the cap is 4000."""
         import os
         from unittest import mock
         from docassist import models
         fake = {"content": [{"type": "text", "text": "hi"}],
                 "usage": {"input_tokens": 600, "output_tokens": 500, "cache_read_input_tokens": 0}}
         with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "test-not-a-key",
-                                          "HANDBOOK_MAX_TOTAL_TOKENS": "1000"}), \
+                                          "HANDBOOK_MAX_TOTAL_TOKENS": "4000"}), \
                 mock.patch.object(models, "_post_json", return_value=fake) as post:
             model = models.AnthropicModel()
             model.start("s", "t", [])

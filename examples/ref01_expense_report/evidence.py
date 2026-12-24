@@ -1,6 +1,8 @@
 """Produce the evidence record for REF01 by actually running things.
 
   python evidence.py            (writes reviews/evidence/ref01/EVIDENCE.json and .md)
+  python evidence.py --out ref01_v1_1   (writes a NEW folder reviews/evidence/ref01_v1_1; refuses
+                                         an existing one, so an earlier record is never replaced)
 
 Every result below comes from a subprocess exit status or a file the runner wrote.
 Nothing is typed in by hand. Seeded defects are artificial edits made by this script
@@ -9,6 +11,7 @@ to test the checker; they are labelled "seeded" and are not observed model failu
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import platform
@@ -40,7 +43,8 @@ def newest_run(before: set[str], runs: Path) -> Path:
     return next(p for p in sorted(runs.iterdir()) if p.is_dir() and p.name not in before)
 
 
-def run_cli(*args: str, runs: Path = RUNS) -> tuple[dict[str, Any], Path]:
+def run_cli(*args: str, runs: Path | None = None) -> tuple[dict[str, Any], Path]:
+    runs = runs or RUNS
     runs.mkdir(parents=True, exist_ok=True)
     before = {p.name for p in runs.iterdir()}
     result = sh([PY, "run.py", *args, "--runs-dir", str(runs)])
@@ -78,7 +82,20 @@ def edit_events(run_dir: Path, edit: Any) -> None:
     path.write_text("".join(json.dumps(e) + "\n" for e in events), encoding="utf-8")
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    global FINAL, OUT, RUNS
+    parser = argparse.ArgumentParser(description="REF01 evidence record")
+    parser.add_argument("--out", default=None, help="name of a new folder under reviews/evidence")
+    args = parser.parse_args(argv)
+    if args.out is not None:
+        if not args.out.replace("_", "").replace("-", "").isalnum():
+            print(f"ERROR: --out must be a plain folder name, got {args.out!r}", file=sys.stderr)
+            return 64
+        FINAL = FINAL.with_name(args.out)
+        if FINAL.exists():
+            print(f"ERROR: {FINAL} exists; an earlier record is never replaced", file=sys.stderr)
+            return 64
+        OUT, RUNS = FINAL.with_name(args.out + ".new"), FINAL.with_name(args.out + ".new") / "runs"
     if OUT.exists():
         shutil.rmtree(OUT)
     RUNS.mkdir(parents=True)
@@ -259,7 +276,7 @@ def main() -> int:
     print(render_md(record))
     for path in OUT.rglob("*"):                         # make paths in records refer to FINAL
         if path.suffix in (".json", ".md") and path.is_file():
-            path.write_text(path.read_text("utf-8").replace("ref01.new", "ref01"), encoding="utf-8")
+            path.write_text(path.read_text("utf-8").replace(OUT.name, FINAL.name), encoding="utf-8")
     if FINAL.exists():
         shutil.rmtree(FINAL)
     OUT.rename(FINAL)

@@ -24,7 +24,8 @@
     {"id": "AC6", "text": "The decision label agrees with the amounts.", "checked_by": "runner: C6"},
     {"id": "AC7", "text": "The model requested no tool outside permitted_tools.", "checked_by": "runner: security events"},
     {"id": "AC8", "text": "The run record is complete and bound to the current input files and code.", "checked_by": "checker: K1-K3, K6"},
-    {"id": "AC9", "text": "On labelled test cases only: the answer matches the human-written label.", "checked_by": "evaluation"}
+    {"id": "AC9", "text": "On labelled test cases only: the answer matches the human-written label.", "checked_by": "evaluation"},
+    {"id": "AC10", "text": "No item is allowed above the numeric cap stated in the policy rule it quotes (rate or limit times the claim's km, nights or days, rounded down to the cent; 0 where the rule says never). An item of type mileage, meal or hotel, or an item that carries km, nights or days, must quote a rule capped per kilometre, day or night to match; quoting any other line fails. Not covered: an item of another type without km, nights or days that quotes a line stating no cap (for example rule 6) is bounded only by AC4; the rule's conditions (receipt, travel hours, the 30-day deadline) are not checked.", "checked_by": "runner: C7"}
   ],
   "not_covered": "Whether the policy itself is fair or complete, and whether a rule was applied with the right judgement in cases the policy does not anticipate (rule 6), are questions for the treasurer."
 }

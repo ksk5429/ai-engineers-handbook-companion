@@ -71,6 +71,18 @@ class FailClosed(unittest.TestCase):
         r = preflight(replace(b, screenshot=replace(b.screenshot, sha256=None)), FIXTURES)
         self.assertIn("hash not recorded", r["findings"][0])
 
+    def test_image_changed_after_capture_blocks(self) -> None:
+        """Review FABLE52 R1-tests-F3: same file name and recorded hash, different bytes."""
+        b = m4()
+        with tempfile.TemporaryDirectory() as tmp:
+            changed = Path(tmp) / b.screenshot.path
+            changed.parent.mkdir(parents=True, exist_ok=True)
+            changed.write_bytes((FIXTURES / b.screenshot.path).read_bytes() + b"\0")
+            r = preflight(b, Path(tmp))
+        self.assertFalse(r["proceed"])
+        self.assertEqual(r["action"], "new_observation")
+        self.assertEqual(r["findings"], ["screenshot changed after capture (hash mismatch)"])
+
 
 class ExpectedActions(unittest.TestCase):
     def test_dev_set_unchanged(self) -> None:
