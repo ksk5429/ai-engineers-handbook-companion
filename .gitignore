@@ -1,0 +1,3 @@
+# Output that the examples write when you run them
+examples/*/runs/
+__pycache__/

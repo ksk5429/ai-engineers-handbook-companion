@@ -78,7 +78,8 @@ class DevFixtures(unittest.TestCase):
 
 class DecoyDrawing(unittest.TestCase):
     def test_draws_three_canvases_into_given_folder_only(self) -> None:
-        before = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in mf.OUT.glob("*")if p.is_file()}
+        # rglob: the committed held-out images in fixtures/heldout/ must stay untouched as well
+        before = {p: hashlib.sha256(p.read_bytes()).hexdigest() for p in mf.OUT.rglob("*") if p.is_file()}
         with tempfile.TemporaryDirectory() as tmp:
             rec = mf.draw_heldout(decoy_spec(), Path(tmp))
             files = sorted(p.name for p in Path(tmp).iterdir())
@@ -87,9 +88,8 @@ class DecoyDrawing(unittest.TestCase):
                 with Image.open(Path(tmp) / f["image"]) as img:
                     self.assertEqual((img.size, img.mode), ((1280, 800), "RGB"))
             self.assertIn("malgun.ttf", rec["fonts"])
-        after = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in mf.OUT.glob("*") if p.is_file()}
+        after = {p: hashlib.sha256(p.read_bytes()).hexdigest() for p in mf.OUT.rglob("*") if p.is_file()}
         self.assertEqual(before, after)
-        self.assertFalse((mf.OUT / "heldout" / "ho_a.png").exists())
 
     def test_geometry_mismatch_aborts(self) -> None:
         spec = decoy_spec()
