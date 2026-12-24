@@ -33,10 +33,10 @@ Publishing is the project owner's action (DECISIONS D-3). This guide lists what 
 1. Settle the open decisions: licence (G-12), author/publisher name and the AI-assistance statement (G-13), price, genre.
 2. Run EPUBCheck yourself (or allow the session to run it):
    ```text
-   cd C:\Users\geolab\.local\handbook_tools\dl
+   cd <folder with the two downloaded zip files>
    tar -xf jre.zip -C ..
    tar -xf epubcheck.zip -C ..
-   ..\jdk-21.0.13+9-jre\bin\java.exe -jar ..\epubcheck-5.4.0\epubcheck.jar F:\RESEARCH\73_AI_Engineers_Handbook\dist\ai-engineers-handbook.epub
+   ..\jdk-21.0.13+9-jre\bin\java.exe -jar ..\epubcheck-5.4.0\epubcheck.jar <project folder>\dist\ai-engineers-handbook.epub
    ```
    (Folder names inside the zips may differ; use the extracted names.) A clean run ends with "No errors or warnings detected". Save the output as `dist/EPUBCHECK.txt`.
 3. Sign in to Google Play Books Partner Center, add the book, upload the EPUB and the cover, fill in the Book info and Pricing tabs, and use the preview.
@@ -44,4 +44,4 @@ Publishing is the project owner's action (DECISIONS D-3). This guide lists what 
 
 ## Cleanup
 
-Delete `C:\Users\geolab\.local\handbook_tools\` to remove the Java runtime and EPUBCheck. Nothing was installed system-wide.
+Delete the folder that you unpacked the two zip files into to remove the Java runtime and EPUBCheck. Nothing was installed system-wide.

@@ -301,7 +301,7 @@
   7. [paraphrase] Named partners include Genentech, Carnegie Mellon University, QuEra, AWS, Danaher, Doosan Robotics, QIAGEN, Tecan and Universal Robots. Hugging Face and Raspberry Pi are named as early adopters. Partner names come from the fetch tool's summary, not a raw-text check.
 - **Caveats/conflicts:**
   - **Relation to MCP:** MCP is one of three *access mechanisms* to MHS. The post does **not** say MHS builds on or extends MCP. Reading MHS as a device and driver layer that agents reach through MCP, a CLI or APIs is **I** (inference).
-  - **Prior project finding:** `F:\RESEARCH\72_MHS\AUDIT_MHS_2026-11-08.md`, lines 34-40, reached the same reading and quotes the same three-mechanism sentence. Its further claims are not used here:
+  - **Prior project finding:** an unpublished audit note of 8 Nov 2026 reached the same reading and quotes the same three-mechanism sentence. Its further claims are not used here:
     - a firsthand CMU preview report of manifests and a private Python SDK
     - "MCP sits on top"
 

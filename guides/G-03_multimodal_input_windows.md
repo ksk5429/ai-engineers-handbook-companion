@@ -50,4 +50,4 @@ Expected vs observed: `run_trials.py --dry-run` should report `new_observation` 
 
 ## Retention and privacy
 
-Screenshots and recordings can contain more than the task needs. The context bundle states a retention rule (`delete capture files when the task closes`). The trial images in `reviews/evidence/mm01/agent_images/` are synthetic, and they are excluded from version control. Claude Code dictation sends audio to Anthropic [M-003]; Windows voice typing uses an online service [M-014]. Neither is a local-only route.
+Screenshots and recordings can contain more than the task needs. The context bundle states a retention rule (`delete capture files when the task closes`). The trial images in `reviews/evidence/mm01/agent_images/` are synthetic; they are kept in this repository so that the runs can be checked. Claude Code dictation sends audio to Anthropic [M-003]; Windows voice typing uses an online service [M-014]. Neither is a local-only route.
